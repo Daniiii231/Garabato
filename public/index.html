@@ -2,7 +2,7 @@
 <title>Garabato: dibuja y adivina</title>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css"></head><body>
-<header><b>✏️ Garabato</b><span id="info"></span></header>
+<header><b>✏️ Garabato <small>v3</small></b><span><span id="info"></span> <button id="exit" hidden>🚪 Salir de la sala</button></span></header>
 <main>
 <section id="home" class="paper narrow">
  <h1>Dibuja, adivina, ríete</h1>
@@ -18,7 +18,7 @@
 <section id="game" hidden>
  <ul id="players" class="paper"></ul>
  <div id="center">
-  <div id="top"><span id="timer"></span><span id="word"></span></div>
+  <div id="top"><span id="timer"></span><span id="word"></span><button id="skip" hidden>Terminar turno</button></div>
   <div id="boardWrap"><canvas id="board" width="800" height="600"></canvas><div id="floats"></div></div>
   <div id="tools">
    <div id="toolBtns"></div><div id="colors"></div>
@@ -26,7 +26,7 @@
   </div>
   <div id="reactions"></div>
  </div>
- <aside class="paper"><div id="chat" aria-live="polite"></div><div class="row"><input id="msg" maxlength="100" placeholder="Escribe tu respuesta"><button id="send">Enviar</button></div></aside>
+ <aside class="paper"><div id="chat" aria-live="polite"></div><div class="row"><input id="msg" maxlength="100" autocomplete="off" enterkeyhint="send" placeholder="Escribe tu respuesta"><button id="send">Enviar</button></div></aside>
 </section>
 <section id="final" class="paper" hidden></section>
 </main>
