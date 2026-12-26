@@ -1,0 +1,35 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Garabato: dibuja y adivina</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css"></head><body>
+<header><b>✏️ Garabato</b><span id="info"></span></header>
+<main>
+<section id="home" class="paper narrow">
+ <h1>Dibuja, adivina, ríete</h1>
+ <input id="name" maxlength="16" placeholder="Tu nombre">
+ <button id="create" class="yellow">Crear sala privada</button>
+ <div class="row"><input id="code" maxlength="5" placeholder="Código"><button id="join">Unirme</button></div>
+</section>
+<section id="lobby" class="paper narrow" hidden>
+ <h2>Sala <span id="roomCode"></span></h2><button id="share">Copiar invitación</button>
+ <ul id="lobbyPlayers"></ul><div id="settings"></div>
+ <button id="start" class="yellow">Empezar partida</button><p id="wait">Esperando al anfitrión…</p>
+</section>
+<section id="game" hidden>
+ <ul id="players" class="paper"></ul>
+ <div id="center">
+  <div id="top"><span id="timer"></span><span id="word"></span></div>
+  <div id="boardWrap"><canvas id="board" width="800" height="600"></canvas><div id="floats"></div></div>
+  <div id="tools">
+   <div id="toolBtns"></div><div id="colors"></div>
+   <label>Grosor <input id="size" type="range" min="1" max="40" value="6"><i id="dot"></i></label>
+  </div>
+  <div id="reactions"></div>
+ </div>
+ <aside class="paper"><div id="chat" aria-live="polite"></div><div class="row"><input id="msg" maxlength="100" placeholder="Escribe tu respuesta"><button id="send">Enviar</button></div></aside>
+</section>
+<section id="final" class="paper" hidden></section>
+</main>
+<div id="overlay" hidden></div><div id="toast" role="alert"></div>
+<script src="/socket.io/socket.io.js"></script><script src="draw.js"></script><script src="app.js"></script>
+</body></html>
