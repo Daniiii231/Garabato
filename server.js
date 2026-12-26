@@ -5,7 +5,7 @@ const WORDS = require('./words');
 const app = express(); app.use(express.static(__dirname + '/public'));
 const server = http.createServer(app), io = new Server(server, { pingInterval:10000, pingTimeout:8000 });
 const rooms = new Map();
-const ALLOWED = { rounds:[3,5,8,10], time:[60,80,100,120], fast:[10,15,20,30], cat:['todas',...Object.keys(WORDS)], level:[0,1,2], hints:[true,false], reactions:[true,false], custom:[true,false] };
+const ALLOWED = { rounds:[3,5,8,10], time:[60,80,100,120,0], fast:[10,15,20,30,50,60,90,120], cat:['todas',...Object.keys(WORDS)], level:[0,1,2], hints:[true,false], reactions:[true,false], custom:[true,false] };
 const EMOJIS = ['😂','🤣','😭','❤️','🔥','👏','🤔','💀'];
 const DRAWER_PTS = [0,5,7,10,12];
 
@@ -59,7 +59,7 @@ function nextTurn(r){
 function begin(r,word){
   stop(r);
   r.word=word.toLowerCase(); r.used.add(r.word); r.phase='drawing';
-  r.total=r.left=r.settings.time*1000; r.last=r.start=Date.now();
+  r.total=r.left=r.settings.time*1000||Infinity; r.last=r.start=Date.now();
   r.guessers=present(r).filter(p=>p.id!==r.drawer).length;
   sync(r);
   r.tick=setInterval(()=>tick(r),200);
@@ -70,7 +70,8 @@ function tick(r){
   if(r.left<=0) return endTurn(r);
   if(!r.settings.hints) return;
   const idx=[...r.word].map((c,i)=>c===' '?-1:i).filter(i=>i>=0);
-  const max=Math.floor(idx.length/2), want=Math.min(max,Math.floor((1-r.left/r.total)*(max+1)));
+  const done=r.total===Infinity?(Date.now()-r.start)/100000:1-r.left/r.total; // ilimitado: pistas según el tiempo jugado
+  const max=Math.floor(idx.length/2), want=Math.min(max,Math.floor(done*(max+1)));
   if(r.shown.size<want){ const hidden=idx.filter(i=>!r.shown.has(i)); r.shown.add(hidden[crypto.randomInt(hidden.length)]); sync(r); }
 }
 function guess(r,p){
@@ -82,7 +83,12 @@ function guess(r,p){
   const secs=(Date.now()-r.start)/1000;
   if(!r.stats.fastest||secs<r.stats.fastest.secs) r.stats.fastest={name:p.name,secs};
   say(r,{type:'hit',name:p.name,pos,pts});
-  if(pos===1){ const ms=r.settings.fast*1000; if(r.left>ms){ r.rate=r.left/ms; say(r,{type:'sys',text:`⚡ ¡Tiempo acelerado! Quedan ${r.settings.fast} segundos.`}); } }
+  if(pos===1){
+    const ms=r.settings.fast*1000;
+    if(r.left!==Infinity&&r.left>ms) r.rate=r.left/ms; // quedaba más: se acelera
+    else r.left=r.total=ms; // ilimitado o quedaba menos: cuenta atrás normal
+    say(r,{type:'sys',text:`⚡ ¡Primer acierto! Quedan ${r.settings.fast} segundos.`});
+  }
   if(allGuessed(r)) endTurn(r); else sync(r);
 }
 function endTurn(r){
@@ -190,6 +196,7 @@ io.on('connection', s=>{
   });
   on('lobby',()=>{ if(!isHost()||r.phase!=='final') return; r.phase='lobby'; r.round=0; r.hits=[]; r.ops=[]; r.players.forEach(q=>{q.score=0; if(!q.on&&!q.grace) r.players.delete(q.id);}); io.to(r.code).emit('ops',[]); sync(r); });
 
+  on('skip',()=>{ if(r&&r.phase==='drawing'&&r.left===Infinity&&(p.id===r.drawer||p.id===r.host)) endTurn(r); });
   on('hi',(_,a)=>a());
   on('leave',(_,a)=>{ if(r){ p.sid=p.token=null; drop(r,p); gc(r); s.leave(r.code); r=p=null; } a(); });
   s.on('disconnect',()=>{
