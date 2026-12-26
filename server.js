@@ -3,7 +3,7 @@ const { Server } = require('socket.io');
 const WORDS = require('./words');
 
 const app = express(); app.use(express.static(__dirname + '/public'));
-const server = http.createServer(app), io = new Server(server);
+const server = http.createServer(app), io = new Server(server, { pingInterval:10000, pingTimeout:8000 });
 const rooms = new Map();
 const ALLOWED = { rounds:[3,5,8,10], time:[60,80,100,120], fast:[10,15,20,30], cat:['todas',...Object.keys(WORDS)], level:[0,1,2], hints:[true,false], reactions:[true,false], custom:[true,false] };
 const EMOJIS = ['😂','🤣','😭','❤️','🔥','👏','🤔','💀'];
@@ -14,6 +14,9 @@ const compact = s => norm(s).replace(/[^a-zñ]/g,'');
 const validWord = s => s.length>=2 && s.length<=30 && /^[a-záéíóúüñ]+( [a-záéíóúüñ]+)*$/i.test(s);
 const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=crypto.randomInt(i+1);[a[i],a[j]]=[a[j],a[i]];} return a; };
 const online = r => [...r.players.values()].filter(p=>p.on);
+const present = r => [...r.players.values()].filter(p=>p.on||p.grace); // incluye a quien está reconectando
+const allGuessed = r => present(r).every(q=>q.id===r.drawer||r.hits.some(h=>h.id===q.id));
+const gc = r => { clearTimeout(r.gc); if(!online(r).length) r.gc=setTimeout(()=>{stop(r);rooms.delete(r.code);},600000); };
 const say = (r,m) => io.to(r.code).emit('msg',m);
 
 function view(r,p){
@@ -31,13 +34,14 @@ const sync = r => online(r).forEach(p=>io.to(p.sid).emit('state',view(r,p)));
 const stop = r => { clearTimeout(r.timer); clearInterval(r.tick); };
 
 function startGame(r){
-  r.players.forEach(p=>{ if(!p.on) r.players.delete(p.id); else p.score=0; });
+  r.players.forEach(p=>{ if(!p.on){ clearTimeout(p.grace); p.grace=null; r.players.delete(p.id); } else p.score=0; });
   Object.assign(r,{round:0,drawn:new Set(),used:new Set(),gallery:[],stats:{hits:0,fastest:null},ptr:crypto.randomInt(r.players.size)-1});
   nextTurn(r);
 }
 function nextTurn(r){
   stop(r);
-  if(r.round>=r.settings.rounds || online(r).length<2) return finish(r);
+  if(r.round>=r.settings.rounds || present(r).length<2) return finish(r);
+  if(online(r).length<2){ r.timer=setTimeout(()=>nextTurn(r),2000); return; }
   const ids=[...r.players.keys()];
   if(!online(r).some(p=>!r.drawn.has(p.id))) r.drawn.clear();
   for(let i=1;i<=ids.length;i++){
@@ -56,7 +60,7 @@ function begin(r,word){
   stop(r);
   r.word=word.toLowerCase(); r.used.add(r.word); r.phase='drawing';
   r.total=r.left=r.settings.time*1000; r.last=r.start=Date.now();
-  r.guessers=online(r).filter(p=>p.id!==r.drawer).length;
+  r.guessers=present(r).filter(p=>p.id!==r.drawer).length;
   sync(r);
   r.tick=setInterval(()=>tick(r),200);
 }
@@ -79,7 +83,7 @@ function guess(r,p){
   if(!r.stats.fastest||secs<r.stats.fastest.secs) r.stats.fastest={name:p.name,secs};
   say(r,{type:'hit',name:p.name,pos,pts});
   if(pos===1){ const ms=r.settings.fast*1000; if(r.left>ms){ r.rate=r.left/ms; say(r,{type:'sys',text:`⚡ ¡Tiempo acelerado! Quedan ${r.settings.fast} segundos.`}); } }
-  if(online(r).every(q=>q.id===r.drawer||r.hits.some(h=>h.id===q.id))) endTurn(r); else sync(r);
+  if(allGuessed(r)) endTurn(r); else sync(r);
 }
 function endTurn(r){
   if(r.phase!=='drawing') return;
@@ -101,6 +105,19 @@ function cleanOp(o){
 }
 const cleanPts = a => Array.isArray(a)&&a.length%2===0&&a.length<=2000&&a.every(Number.isFinite) ? a.map(Math.round) : [];
 
+// Se aplica solo si el jugador no vuelve a tiempo, o si pulsa "Salir"
+function drop(r,p){
+  clearTimeout(p.grace); p.grace=null; p.on=false;
+  say(r,{type:'sys',text:`${p.name} se desconectó.`});
+  if(r.phase==='lobby') r.players.delete(p.id);
+  const rest=online(r); if(!rest.length) return;
+  if(r.host===p.id) r.host=rest[0].id;
+  if(['choosing','drawing','results'].includes(r.phase)&&present(r).length<2) return finish(r);
+  if(p.id===r.drawer&&r.phase==='choosing'){ r.round--; return nextTurn(r); }
+  if(r.phase==='drawing'&&(p.id===r.drawer||allGuessed(r))) return endTurn(r);
+  sync(r);
+}
+
 io.on('connection', s=>{
   let r, p;
   const on=(ev,fn)=>s.on(ev,(data,ack)=>{ try{ fn(data||{}, typeof ack==='function'?ack:()=>{}); }catch(e){ console.error(e); } });
@@ -110,7 +127,9 @@ io.on('connection', s=>{
     if(r) return ack({error:'Ya estás en una sala.'});
     let room=create?null:rooms.get(String(data.code).toUpperCase().trim());
     if(!create&&!room) return ack({error:'No existe una sala con ese código.'});
-    let player=room&&[...room.players.values()].find(q=>q.token===data.token);
+    let player=room&&data.token&&[...room.players.values()].find(q=>q.token===data.token);
+    if(player&&data.passive&&player.on) return ack({busy:true});
+    const back=!!player;
     if(!player){
       let name=String(data.name||'').replace(/\s+/g,' ').trim().slice(0,16);
       if(!name) return ack({error:'Escribe tu nombre.'});
@@ -123,11 +142,13 @@ io.on('connection', s=>{
       while([...room.players.values()].some(q=>norm(q.name)===norm(name))) name+=' 2';
       player={id:crypto.randomUUID().slice(0,8),token:crypto.randomUUID(),name,score:0};
       room.players.set(player.id,player);
-    } else if(player.on) io.sockets.sockets.get(player.sid)?.disconnect(true);
-    r=room; p=player; p.sid=s.id; p.on=true; clearTimeout(r.gc);
-    if(!r.players.get(r.host)?.on) r.host=p.id;
-    s.join(r.code); ack({code:r.code,token:p.token});
-    s.emit('ops',r.ops); sync(r); say(r,{type:'sys',text:`${p.name} entró a la sala.`});
+    }
+    const old=player.on&&io.sockets.sockets.get(player.sid);
+    r=room; p=player; clearTimeout(p.grace); p.grace=null; p.sid=s.id; p.on=true; clearTimeout(r.gc);
+    if(old) old.disconnect(true); // su "disconnect" ya no hace nada: el jugador tiene otro socket
+    const h=r.players.get(r.host); if(!h||!(h.on||h.grace)) r.host=p.id;
+    s.join(r.code); ack({code:r.code,token:p.token,name:p.name});
+    s.emit('ops',r.ops); sync(r); say(r,{type:'sys',text:`${p.name} ${back?'volvió':'entró a la sala'}.`});
   }
   on('create',(d,a)=>enter(d,a,true));
   on('join',(d,a)=>enter(d,a,false));
@@ -167,19 +188,15 @@ io.on('connection', s=>{
     if(!r||r.phase!=='drawing'||!r.settings.reactions||p.id===r.drawer||!EMOJIS.includes(d.emoji)||Date.now()-(p.lastReact||0)<600) return;
     p.lastReact=Date.now(); io.to(r.code).emit('react',{emoji:d.emoji,name:p.name});
   });
-  on('lobby',()=>{ if(!isHost()||r.phase!=='final') return; r.phase='lobby'; r.round=0; r.hits=[]; r.ops=[]; r.players.forEach(q=>{q.score=0; if(!q.on) r.players.delete(q.id);}); io.to(r.code).emit('ops',[]); sync(r); });
+  on('lobby',()=>{ if(!isHost()||r.phase!=='final') return; r.phase='lobby'; r.round=0; r.hits=[]; r.ops=[]; r.players.forEach(q=>{q.score=0; if(!q.on&&!q.grace) r.players.delete(q.id);}); io.to(r.code).emit('ops',[]); sync(r); });
 
+  on('hi',(_,a)=>a());
+  on('leave',(_,a)=>{ if(r){ p.sid=p.token=null; drop(r,p); gc(r); s.leave(r.code); r=p=null; } a(); });
   s.on('disconnect',()=>{
     if(!r||p.sid!==s.id) return;
-    p.on=false; say(r,{type:'sys',text:`${p.name} se desconectó.`});
-    if(r.phase==='lobby') r.players.delete(p.id);
-    const rest=online(r);
-    if(!rest.length){ r.gc=setTimeout(()=>{stop(r);rooms.delete(r.code);},120000); return; }
-    if(r.host===p.id) r.host=rest[0].id;
-    if(['choosing','drawing','results'].includes(r.phase)&&rest.length<2) return finish(r);
-    if(p.id===r.drawer&&r.phase==='choosing') return nextTurn(r);
-    if(r.phase==='drawing'&&(p.id===r.drawer||rest.every(q=>q.id===r.drawer||r.hits.some(h=>h.id===q.id)))) return endTurn(r);
-    sync(r);
+    const room=r, me=p; me.on=false;
+    me.grace=setTimeout(()=>drop(room,me), room.phase==='lobby'?300000:25000);
+    gc(room); sync(room);
   });
 });
 server.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
